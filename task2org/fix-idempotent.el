@@ -1,0 +1,132 @@
+;;; task2org/fix-idempotent.el --- Idempotent Org→TW push with correct UUID writeback  -*- lexical-binding: t; -*-
+;;
+;; Fixes applied here:
+;;
+;; 1. Idempotent complete/delete
+;;    The stock task2org--sync-org-to-taskwarrior errors when trying to
+;;    complete or delete a task that Taskwarrior has already finalised.
+;;    We wrap those calls in ignore-errors so repeated syncs don't crash.
+;;
+;; 2. Reliable UUID writeback
+;;    The stock code uses (search-forward heading nil t) to find the entry
+;;    to write the new UUID into.  This is a plain-text search that can match
+;;    the heading text appearing anywhere in the buffer — inside the body of a
+;;    completely different entry, in a comment, in a link, etc.  When that
+;;    happens, (org-back-to-heading t) jumps to the WRONG heading and the UUID
+;;    ends up on the wrong entry.  The actual new task is left without a UUID,
+;;    so every subsequent push treats it as brand-new and creates yet another
+;;    duplicate in Taskwarrior.
+;;
+;;    Fix: use org-map-entries to iterate headings properly and match by heading
+;;    text AND by the absence of an existing UUID property.  This is exactly how
+;;    the task was read in the first place, so the match is always correct.
+;;
+;; 3. Prevent re-entrant push via save-buffer
+;;    The UUID writeback calls save-buffer, which fires after-save-hook, which
+;;    would call task2org-sync-to-taskwarrior again while the first push is
+;;    still running.  Fix: honour the +task2org-sync-in-progress flag (set by
+;;    multi-file.el's push/pull functions) so that saves from within a sync
+;;    never trigger a second sync.  The save-buffer call here also sets the
+;;    flag locally for the same reason.
+;;
+;; 4. WAIT keyword sync via Taskwarrior's wait: field
+;;    In Taskwarrior, a task only has status "waiting" when it carries a future
+;;    wait: date — there is no way to set status:waiting directly.  Without
+;;    setting wait:, pushing a WAIT org task leaves the TW task as "pending".
+;;    The pull then maps TW "pending" back to "TODO" and overwrites the WAIT
+;;    state in org on every timer tick.
+;;
+;;    Fix: when tw-status is "waiting", set wait:2199-01-01 on the TW task
+;;    (an effectively infinite hold).  When tw-status is "pending", clear wait:
+;;    so TW reverts the task to pending (a no-op if no wait date was set).
+
+(after! task2org
+  (defun task2org--sync-org-to-taskwarrior (org-task)
+    "Sync ORG-TASK to Taskwarrior."
+    (let* ((heading (cdr (assoc 'heading org-task)))
+           (uuid (cdr (assoc 'uuid org-task)))
+           (todo-state (cdr (assoc 'todo-state org-task)))
+           (priority (cdr (assoc 'priority org-task)))
+           (deadline (cdr (assoc 'deadline org-task)))
+           (scheduled (cdr (assoc 'scheduled org-task)))
+           (tw-priority (task2org--org-char-to-priority priority))
+           (tw-priority-code (when tw-priority
+                               (task2org--org-priority-to-tw tw-priority)))
+           (tw-status (task2org--org-status-to-tw todo-state))
+           (tw-due (task2org--org-timestamp-to-tw deadline))
+           (tw-scheduled (task2org--org-timestamp-to-tw scheduled)))
+
+      (cond
+       ;; Task already exists in Taskwarrior — update it.
+       (uuid
+        (when (equal tw-status "completed")
+          (ignore-errors (task2org--complete-task uuid)))
+        (when (equal tw-status "deleted")
+          (ignore-errors (task2org--delete-task uuid)))
+        (when (member tw-status '("pending" "waiting"))
+          (apply #'task2org--modify-task
+                 uuid
+                 (append
+                  (when tw-priority-code (list :priority tw-priority-code))
+                  ;; Always send :due — even when nil — so that removing the
+                  ;; DEADLINE in Org clears Taskwarrior's due date.
+                  ;; `task UUID modify due:' (empty value) removes the field.
+                  ;; Without this, deleting a deadline in Org has no effect
+                  ;; on the TW side because the key is simply omitted.
+                  (list :due       (or tw-due ""))
+                  (list :scheduled (or tw-scheduled ""))
+                  ;; Fix 4: sync the WAIT keyword via TW's wait: field.
+                  ;; TW has no direct status:waiting setter; it derives waiting
+                  ;; status from a future wait: date.  We use 2199-01-01 as an
+                  ;; "indefinite hold" sentinel.  Clearing wait: (empty string)
+                  ;; reverts TW to pending, which then maps back to TODO on pull.
+                  (list :wait (if (equal tw-status "waiting") "2199-01-01" ""))
+                  nil))))
+
+       ;; New task — create it in Taskwarrior and write the UUID back.
+       ((and heading (not (equal tw-status "deleted")))
+        (let ((properties '()))
+          (when tw-priority-code
+            (push (cons "priority" tw-priority-code) properties))
+          (when tw-due
+            (push (cons "due" tw-due) properties))
+          (when tw-scheduled
+            (push (cons "scheduled" tw-scheduled) properties))
+          ;; Fix 4: new tasks starting as WAIT need the wait: sentinel so TW
+          ;; assigns them status:waiting from the moment they are created.
+          (when (equal tw-status "waiting")
+            (push (cons "wait" "2199-01-01") properties))
+          (let ((output (task2org--add-task heading properties)))
+            (when (string-match "Created task \\([0-9]+\\)" output)
+              (let* ((task-id (match-string 1 output))
+                     (json-str (task2org--task-command task-id "export"))
+                     (tasks (append (json-read-from-string json-str) nil))
+                     (new-uuid (when tasks
+                                 (task2org--task-get-property (car tasks) 'uuid))))
+                (when new-uuid
+                  ;; Write UUID back to the org entry.
+                  ;;
+                  ;; We use org-map-entries instead of the stock search-forward
+                  ;; approach.  search-forward matches the heading text as a
+                  ;; plain string anywhere in the buffer, which can land inside
+                  ;; the *body* of a different entry; org-back-to-heading then
+                  ;; points at the wrong heading and the UUID is set there.
+                  ;;
+                  ;; org-map-entries visits actual headings only, matching by
+                  ;; the same org-get-heading call that was used when the task
+                  ;; was originally read.  We additionally require no UUID
+                  ;; property to avoid stomping an entry that already has one.
+                  (with-current-buffer (find-file-noselect task2org-org-file)
+                    (org-mode)
+                    (catch '+task2org-uuid-written
+                      (org-map-entries
+                       (lambda ()
+                         (when (and (equal (org-get-heading t t t t) heading)
+                                    (null (org-entry-get nil "UUID")))
+                           (org-set-property "UUID" new-uuid)
+                           (throw '+task2org-uuid-written t)))
+                       nil 'file))
+                    ;; Save but suppress the after-save-hook so that writing
+                    ;; the UUID does not trigger a recursive push/pull.
+                    (let ((+task2org-sync-in-progress t))
+                      (save-buffer)))))))))))))
