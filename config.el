@@ -135,4 +135,18 @@
 (global-set-key (kbd "C-c t s") 'task2org-sync-bidirectional)
 (global-set-key (kbd "C-c t c") 'task2org-create-task)
 
+(defun my/org-make-task ()
+ "Convert current headline into a TODO, tag it, and set a Project property."
+ (interactive)
+ (org-back-to-heading t)
+ (org-todo "TODO")
+ (org-toggle-tag "taskwarrior" 'on)
+ (let ((project (completing-read "Project: " (org-property-values "Project"))))
+ (org-set-property "Project" project)))
+(global-set-key (kbd "C-c t t") 'my/org-make-task)
+ ;;(let ((project (completing-read "Project: ")))
+  ;; (org-set-property "Project" project)))
+
+
+
 (load! "task2org/config.el")

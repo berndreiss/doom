@@ -56,6 +56,7 @@
            (tw-priority (task2org--org-char-to-priority priority))
            (tw-priority-code (when tw-priority
                                (task2org--org-priority-to-tw tw-priority)))
+           (wait-prop (cdr (assoc 'wait-prop org-task)))
            (tw-status (task2org--org-status-to-tw todo-state))
            (tw-due (task2org--org-timestamp-to-tw deadline))
            (tw-scheduled (task2org--org-timestamp-to-tw scheduled)))
@@ -95,11 +96,13 @@
                   (list :scheduled (or tw-scheduled ""))
                   ;; Fix 4: sync the WAIT keyword via TW's wait: field.
                   ;; TW has no direct status:waiting setter; it derives waiting
-                  ;; status from a future wait: date.  We use 2199-01-01 as an
-                  ;; "indefinite hold" sentinel.  Clearing wait: (empty string)
-                  ;; reverts TW to pending, which then maps back to TODO on pull.
-                  (when (not (and (equal current-tw-status "waiting") (equal tw-status "waiting")))
-                  (list :wait (if (equal tw-status "waiting") "2199-01-01" "")))
+                  ;; status from a future wait: date.  If the org entry carries
+                  ;; a :WAIT: property (any value TW accepts: a date like
+                  ;; 2026-07-01, or a relative spec like 2d), that value is
+                  ;; passed through verbatim.  Without a :WAIT: property,
+                  ;; 2199-01-01 is used as an indefinite-hold sentinel.
+                  ;; Clearing wait: (empty string) reverts TW to pending.
+                  (list :wait (if (equal tw-status "waiting") (or wait-prop "2199-01-01") ""))
                   ;; Always send :tags so removing a tag in Org clears it in TW.
                   ;; task2org-sync-tag ("taskwarrior") is excluded — it is a
                   ;; sync marker, not a real user tag.  Empty string clears all TW tags.
@@ -118,10 +121,12 @@
             (push (cons "due" tw-due) properties))
           (when tw-scheduled
             (push (cons "scheduled" tw-scheduled) properties))
-          ;; Fix 4: new tasks starting as WAIT need the wait: sentinel so TW
+          ;; Fix 4: new tasks starting as WAIT need a wait: value so TW
           ;; assigns them status:waiting from the moment they are created.
+          ;; Use the :WAIT: property verbatim if present; fall back to the
+          ;; indefinite-hold sentinel 2199-01-01 when there is none.
           (when (equal tw-status "waiting")
-            (push (cons "wait" "2199-01-01") properties))
+            (push (cons "wait" (or wait-prop "2199-01-01")) properties))
           (when user-tags
             (push (cons "tags" tw-tags-str) properties))
           (when project
@@ -164,3 +169,31 @@
                     ;; the UUID does not trigger a recursive push/pull.
                     (let ((+task2org-sync-in-progress t))
                       (save-buffer)))))))))))))
+
+;; Pull direction: sync TW wait: field → Org :WAIT: property
+;;
+;; TW encodes wait dates as ISO8601 strings (e.g. "20260701T000000Z").
+;; After each entry is created or updated from TW data, this advice:
+;;   • writes the date in YYYY-MM-DD form to :WAIT: when a non-sentinel
+;;     wait is present (anything before year 2199)
+;;   • deletes :WAIT: when the wait is absent or is the infinity sentinel
+(after! task2org
+  (defun +task2org--sync-wait-to-org (task)
+    "Set or clear :WAIT: on the org entry whose UUID matches TASK."
+    (let* ((uuid (task2org--task-get-property task 'uuid))
+           (wait (task2org--task-get-property task 'wait)))
+      (save-excursion
+        (goto-char (point-min))
+        (when (re-search-forward (format ":UUID: +%s" (regexp-quote uuid)) nil t)
+          (org-back-to-heading t)
+          (if (and wait (not (string-match "^2199" wait))
+                   (string-match "^\\([0-9]\\{4\\}\\)\\([0-9]\\{2\\}\\)\\([0-9]\\{2\\}\\)" wait))
+              (org-set-property "WAIT"
+                                (format "%s-%s-%s"
+                                        (match-string 1 wait)
+                                        (match-string 2 wait)
+                                        (match-string 3 wait)))
+            (org-delete-property "WAIT"))))))
+
+  (advice-add 'task2org--update-org-entry :after #'+task2org--sync-wait-to-org)
+  (advice-add 'task2org--create-org-entry :after #'+task2org--sync-wait-to-org))

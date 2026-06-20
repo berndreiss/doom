@@ -72,6 +72,7 @@ pair to each task alist so the push path can sync the project to Taskwarrior."
                     (scheduled  (org-entry-get nil "SCHEDULED"))
                     (deadline   (org-entry-get nil "DEADLINE"))
                     (properties (org-entry-properties))
+                    (wait-prop  (org-entry-get nil "WAIT"))
                     ;; A :Project: property on the entry takes priority over
                     ;; the parent heading, so tasks in non-standard file
                     ;; structures can still carry an explicit project name.
@@ -88,7 +89,8 @@ pair to each task alist so the push path can sync the project to Taskwarrior."
                            (cons 'scheduled  scheduled)
                            (cons 'deadline   deadline)
                            (cons 'properties properties)
-                           (cons 'project    project))
+                           (cons 'project    project)
+                           (cons 'wait-prop  wait-prop))
                      tasks)))
            nil 'file)))
       (nreverse tasks)))
