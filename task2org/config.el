@@ -40,6 +40,7 @@
 ;;              whichever file already owns the UUID or creating them in
 ;;              task2org-org-file for brand-new tasks.
 
+;; HELPER FUNCTION
 (defmacro +task2org-silently (&rest body)
   "Run BODY with sync-related messages suppressed from the echo area."
   `(let ((inhibit-message t))
@@ -95,3 +96,4 @@ pull saving modified files) do not start a recursive second sync."
           ("completed" . "DONE")
           ("deleted"   . "CANCELED")
           ("waiting"   . "WAIT"))))
+

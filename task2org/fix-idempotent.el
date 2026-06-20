@@ -70,6 +70,20 @@
         (when (member tw-status '("pending" "waiting"))
           (apply #'task2org--modify-task
                  uuid
+                 (let* ((json-object-type 'alist)
+       (task-data
+        (json-read-from-string
+         (shell-command-to-string
+          (format "task %s export" uuid))))
+       (current-task (aref task-data 0))
+       (status (alist-get 'status current-task))
+       (wait (alist-get 'wait current-task))
+       (current-tw-status
+        (if wait
+            "waiting"
+          status)))
+  (message "UUID=%s STATUS=%s WAIT=%s" uuid current-tw-status wait)
+  current-tw-status
                  (append
                   (when tw-priority-code (list :priority tw-priority-code))
                   ;; Always send :due — even when nil — so that removing the
@@ -84,7 +98,8 @@
                   ;; status from a future wait: date.  We use 2199-01-01 as an
                   ;; "indefinite hold" sentinel.  Clearing wait: (empty string)
                   ;; reverts TW to pending, which then maps back to TODO on pull.
-                  (list :wait (if (equal tw-status "waiting") "2199-01-01" ""))
+                  (when (not (and (equal current-tw-status "waiting") (equal tw-status "waiting")))
+                  (list :wait (if (equal tw-status "waiting") "2199-01-01" "")))
                   ;; Always send :tags so removing a tag in Org clears it in TW.
                   ;; task2org-sync-tag ("taskwarrior") is excluded — it is a
                   ;; sync marker, not a real user tag.  Empty string clears all TW tags.
@@ -92,7 +107,7 @@
                   ;; Always send :project; empty string clears it in TW.
                   ;; The project is the parent org heading (nil for top-level tasks).
                   (list :project (or project ""))
-                  nil))))
+                  nil)))))
 
        ;; New task — create it in Taskwarrior and write the UUID back.
        ((and heading (not (equal tw-status "deleted")))
