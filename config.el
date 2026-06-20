@@ -84,7 +84,7 @@
           '(("TODO" . org-warning) ("STARTED" . "yellow")
             ("CANCELED" . (:foreground "blue" :weight bold))))
     (setq org-todo-keywords
-          '((sequence "TODO(t)" "WAIT(w!)" "|" "DONE(d!)" "CANCELED(c@)")))
+          '((sequence "TODO(t!)" "WAIT(w!)" "|" "DONE(d!)" "CANCELED(c@)")))
     ;;(setq org-agenda-files '("~/orgfiles/todo/agenda.org" "~/orgfiles/todo/captured.org"))
     (load-library "find-lisp")
     (setq org-agenda-files

@@ -136,8 +136,12 @@
                     (catch '+task2org-uuid-written
                       (org-map-entries
                        (lambda ()
+                         ;; Require the sync tag as a LOCAL tag so that project
+                         ;; container headings (e.g. "* New") are never mistaken
+                         ;; for the task heading when their names happen to match.
                          (when (and (equal (org-get-heading t t t t) heading)
-                                    (null (org-entry-get nil "UUID")))
+                                    (null (org-entry-get nil "UUID"))
+                                    (member task2org-sync-tag (org-get-tags nil t)))
                            (org-set-property "UUID" new-uuid)
                            (throw '+task2org-uuid-written t)))
                        nil 'file))

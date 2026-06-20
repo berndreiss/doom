@@ -142,93 +142,104 @@ updated in place — no project heading is created or imposed."
       (when (re-search-forward (format ":UUID: +%s" uuid) nil t)
         (org-back-to-heading t)
 
-        (let* ((current-parent    (save-excursion
-                                    (when (org-up-heading-safe)
-                                      (org-get-heading t t t t))))
-               (effective-project (or new-project "No Project"))
-               (project-changed   (not (equal current-parent effective-project)))
-               ;; Only reorganise by project in the designated captured file.
-               ;; Forcing project headings into arbitrary user files (Test1.org
-               ;; etc.) creates unwanted structure the user did not ask for.
-               (in-captured-file  (file-equal-p (buffer-file-name)
-                                                 (expand-file-name task2org-org-file))))
+        ;; Guard: only update headings that carry task2org-sync-tag as a LOCAL
+        ;; tag.  Project container headings (e.g. "* New") intentionally lack
+        ;; this tag, so if one somehow acquired a UUID via the writeback path,
+        ;; we must not call org-todo on it — that would stamp a spurious TODO
+        ;; keyword on the container and corrupt the file structure.
+        (when (member task2org-sync-tag (org-get-tags nil t))
+          (let* ((current-parent    (save-excursion
+                                      (when (org-up-heading-safe)
+                                        (org-get-heading t t t t))))
+                 (effective-project (or new-project "No Project"))
+                 (project-changed   (not (equal current-parent effective-project)))
+                 ;; Only reorganise by project in the designated captured file.
+                 ;; Forcing project headings into arbitrary user files (Test1.org
+                 ;; etc.) creates unwanted structure the user did not ask for.
+                 (in-captured-file  (file-equal-p (buffer-file-name)
+                                                   (expand-file-name task2org-org-file))))
 
-          (if (and project-changed in-captured-file)
-              ;; Captured file: move the entry to the correct project heading.
-              ;; stock create-org-entry uses (symbol-name tag) which fails for
-              ;; the string tags TW JSON exports.  Fix up tags and :Project:
-              ;; property immediately after — point is at the heading because
-              ;; create-org-entry calls org-back-to-heading before returning.
-              (progn
-                (org-cut-subtree)
-                (task2org--create-org-entry task)
-                (let* ((tw-tags  (when tags (mapcar (lambda (tag) (format "%s" tag)) tags)))
-                       (tag-list (delete-dups (delq nil (append tw-tags (list task2org-sync-tag))))))
-                  (org-set-tags tag-list))
-                (if new-project
-                    (org-set-property "Project" new-project)
-                  (org-delete-property "Project")))
+            (if (and project-changed in-captured-file)
+                ;; Captured file: move the entry to the correct project heading.
+                ;; stock create-org-entry uses (symbol-name tag) which fails for
+                ;; the string tags TW JSON exports.  Fix up tags and :Project:
+                ;; property immediately after — point is at the heading because
+                ;; create-org-entry calls org-back-to-heading before returning.
+                (progn
+                  (org-cut-subtree)
+                  (task2org--create-org-entry task)
+                  (let* ((tw-tags  (when tags (mapcar (lambda (tag) (format "%s" tag)) tags)))
+                         (tag-list (delete-dups (delq nil (append tw-tags (list task2org-sync-tag))))))
+                    (org-set-tags tag-list))
+                  (if new-project
+                      (org-set-property "Project" new-project)
+                    (org-delete-property "Project")))
 
-            ;; All other files, or same project: update in place.
-            ;; Fix 2: org-inhibit-logging suppresses the note prompt triggered
-            ;; by the "@" flag in "CANCELED(c@)".  Without this, calling
-            ;; org-todo from a background timer opens a log-note buffer and
-            ;; hangs (or errors) in non-interactive contexts.
-            (let ((org-inhibit-logging t))
-              (org-todo todo-state))
-            (org-edit-headline description)
+              ;; All other files, or same project: update in place.
+              ;; Fix 2: org-inhibit-logging suppresses the note prompt triggered
+              ;; by the "@" flag in "CANCELED(c@)".  Without this, calling
+              ;; org-todo from a background timer opens a log-note buffer and
+              ;; hangs (or errors) in non-interactive contexts.
+              (let ((org-inhibit-logging t))
+                (org-todo todo-state))
+              (org-edit-headline description)
 
-            ;; Fix 1: use 'remove to clear priority.
-            ;; org-priority validates its ACTION argument against
-            ;; org-priority-highest/lowest; ASCII 32 (?\  ) is out of range.
-            ;; Also guard with a literal-cookie check: (org-entry-get nil
-            ;; "PRIORITY") returns the *default* priority even when no cookie
-            ;; is present, so we'd always call 'remove and hit org's "No
-            ;; priority cookie found" error.
-            (if org-priority
-                (org-priority (string-to-char org-priority))
-              (when (save-excursion
-                      (org-back-to-heading t)
-                      (looking-at org-complex-heading-regexp)
-                      (match-string 3))
-                (org-priority 'remove)))
+              ;; Fix 1: use 'remove to clear priority.
+              ;; org-priority validates its ACTION argument against
+              ;; org-priority-highest/lowest; ASCII 32 (?\  ) is out of range.
+              ;; Also guard with a literal-cookie check: (org-entry-get nil
+              ;; "PRIORITY") returns the *default* priority even when no cookie
+              ;; is present, so we'd always call 'remove and hit org's "No
+              ;; priority cookie found" error.
+              (if org-priority
+                  (org-priority (string-to-char org-priority))
+                (when (save-excursion
+                        (org-back-to-heading t)
+                        (looking-at org-complex-heading-regexp)
+                        (match-string 3))
+                  (org-priority 'remove)))
 
-            ;; Fix 6: always clear the planning keyword first, then re-set it
-            ;; when a date exists.  Clearing first removes malformed placeholder
-            ;; lines (e.g. "  DEADLINE: " with no timestamp, inserted by old
-            ;; capture templates) that would otherwise accumulate alongside the
-            ;; real timestamp.  ignore-errors handles the case where no planning
-            ;; keyword is present at all (org throws "No deadline/scheduled set").
-            (ignore-errors (org-deadline '(4)))
-            (when due
-              (let ((deadline-str (task2org--format-timestamp due)))
-                (when deadline-str
-                  (org-deadline nil deadline-str))))
+              ;; Fix 6: always clear the planning keyword first, then re-set it
+              ;; when a date exists.  Clearing first removes malformed placeholder
+              ;; lines (e.g. "  DEADLINE: " with no timestamp, inserted by old
+              ;; capture templates) that would otherwise accumulate alongside the
+              ;; real timestamp.  ignore-errors handles the case where no planning
+              ;; keyword is present at all (org throws "No deadline/scheduled set").
+              (ignore-errors (org-deadline '(4)))
+              (when due
+                (let ((deadline-str (task2org--format-timestamp due)))
+                  (when deadline-str
+                    (org-deadline nil deadline-str))))
 
-            (ignore-errors (org-schedule '(4)))
-            (when scheduled
-              (let ((scheduled-str (task2org--format-timestamp scheduled)))
-                (when scheduled-str
-                  (org-schedule nil scheduled-str))))
+              (ignore-errors (org-schedule '(4)))
+              (when scheduled
+                (let ((scheduled-str (task2org--format-timestamp scheduled)))
+                  (when scheduled-str
+                    (org-schedule nil scheduled-str))))
 
-            ;; Project → :project: property, not a tag.
-            ;; In captured.org the project is already encoded in the parent
-            ;; heading structure; in other files a property is cleaner than
-            ;; polluting the tag list.
-            (if new-project
-                (org-set-property "Project" new-project)
-              (org-delete-property "Project"))
+              ;; Project → :project: property, not a tag.
+              ;; In captured.org the project is already encoded in the parent
+              ;; heading structure; in other files a property is cleaner than
+              ;; polluting the tag list.
+              (if new-project
+                  (org-set-property "Project" new-project)
+                (org-delete-property "Project"))
 
-            (let* (;; TW exports tags as a JSON array of strings; older code
-                   ;; assumed symbols.  Handle both to be safe.
-                   (tw-tags    (when tags (mapcar (lambda (tag) (format "%s" tag)) tags)))
-                   (tag-list   (delete-dups
-                                (delq nil
-                                      (append tw-tags
-                                              (list task2org-sync-tag))))))
-              (org-set-tags tag-list))))
-
-        t)))
+              (let* (;; TW exports tags as a JSON array of strings; older code
+                     ;; assumed symbols.  Handle both to be safe.
+                     (tw-tags    (when tags (mapcar (lambda (tag) (format "%s" tag)) tags)))
+                     (tag-list   (delete-dups
+                                  (delq nil
+                                        (append tw-tags
+                                                (list task2org-sync-tag))))))
+                ;; org-set-tags rewrites the heading tag string even when the
+                ;; content is identical, marking the buffer modified and causing
+                ;; an unnecessary push cycle.  Skip the call when local tags
+                ;; already match (order-insensitive).
+                (unless (equal (sort (copy-sequence tag-list) #'string<)
+                               (sort (copy-sequence (org-get-tags nil t)) #'string<))
+                  (org-set-tags tag-list)))))
+            t))))
 
   ;; ── Fix: task2org--org-status-to-tw keyword spelling ─────────────────────
 
