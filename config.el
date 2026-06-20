@@ -74,9 +74,6 @@
 ;; You can also try 'gd' (or 'C-c c d') to jump to their definition and see how
 ;; they are implemented.
 
-(setq doom-font (font-spec :family "Symbols Nerd Font Mono" :size 14)
-      doom-symbol-font (font-spec :family "Symbols Nerd Font Mono"))
-(setq nerd-icons-font-family "Symbols Nerd Font Mono")
 (setq default-directory "~")
 (global-set-key (kbd "C-c c") 'org-capture)
 (global-set-key (kbd "C-c a") 'org-agenda)
