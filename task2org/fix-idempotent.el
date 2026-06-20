@@ -49,6 +49,10 @@
            (priority (cdr (assoc 'priority org-task)))
            (deadline (cdr (assoc 'deadline org-task)))
            (scheduled (cdr (assoc 'scheduled org-task)))
+           (org-tags    (cdr (assoc 'tags org-task)))
+           (user-tags   (delete-dups (remove task2org-sync-tag (append org-tags nil))))
+           (tw-tags-str (mapconcat #'identity user-tags ","))
+           (project     (cdr (assoc 'project org-task)))
            (tw-priority (task2org--org-char-to-priority priority))
            (tw-priority-code (when tw-priority
                                (task2org--org-priority-to-tw tw-priority)))
@@ -81,6 +85,13 @@
                   ;; "indefinite hold" sentinel.  Clearing wait: (empty string)
                   ;; reverts TW to pending, which then maps back to TODO on pull.
                   (list :wait (if (equal tw-status "waiting") "2199-01-01" ""))
+                  ;; Always send :tags so removing a tag in Org clears it in TW.
+                  ;; task2org-sync-tag ("taskwarrior") is excluded — it is a
+                  ;; sync marker, not a real user tag.  Empty string clears all TW tags.
+                  (list :tags tw-tags-str)
+                  ;; Always send :project; empty string clears it in TW.
+                  ;; The project is the parent org heading (nil for top-level tasks).
+                  (list :project (or project ""))
                   nil))))
 
        ;; New task — create it in Taskwarrior and write the UUID back.
@@ -96,6 +107,10 @@
           ;; assigns them status:waiting from the moment they are created.
           (when (equal tw-status "waiting")
             (push (cons "wait" "2199-01-01") properties))
+          (when user-tags
+            (push (cons "tags" tw-tags-str) properties))
+          (when project
+            (push (cons "project" project) properties))
           (let ((output (task2org--add-task heading properties)))
             (when (string-match "Created task \\([0-9]+\\)" output)
               (let* ((task-id (match-string 1 output))

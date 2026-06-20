@@ -51,6 +51,48 @@ Used when `task2org-sync-directory' is nil.  Falls back to
     :type '(repeat file)
     :group 'task2org)
 
+  ;; ── org-get-tasks override: adds project field ───────────────────────────
+
+  (defun task2org--org-get-tasks (&optional file)
+    "Get all tasks from org FILE, including the parent heading as `project'.
+Identical to the stock function except it adds a (project . STRING-OR-NIL)
+pair to each task alist so the push path can sync the project to Taskwarrior."
+    (let ((file (or file task2org-org-file))
+          (tasks '()))
+      (when (file-exists-p file)
+        (with-current-buffer (find-file-noselect file)
+          (org-mode)
+          (org-map-entries
+           (lambda ()
+             (let* ((heading    (org-get-heading t t t t))
+                    (todo-state (org-get-todo-state))
+                    (priority   (org-element-property :priority (org-element-at-point)))
+                    (tags       (org-get-tags))
+                    (uuid       (org-entry-get nil "UUID"))
+                    (scheduled  (org-entry-get nil "SCHEDULED"))
+                    (deadline   (org-entry-get nil "DEADLINE"))
+                    (properties (org-entry-properties))
+                    ;; A :Project: property on the entry takes priority over
+                    ;; the parent heading, so tasks in non-standard file
+                    ;; structures can still carry an explicit project name.
+                    (project    (or (org-entry-get nil "Project")
+                                    (save-excursion
+                                      (when (and (> (org-outline-level) 1)
+                                                 (org-up-heading-safe))
+                                        (org-get-heading t t t t))))))
+               (push (list (cons 'heading    heading)
+                           (cons 'todo-state todo-state)
+                           (cons 'priority   priority)
+                           (cons 'tags       tags)
+                           (cons 'uuid       uuid)
+                           (cons 'scheduled  scheduled)
+                           (cons 'deadline   deadline)
+                           (cons 'properties properties)
+                           (cons 'project    project))
+                     tasks)))
+           nil 'file)))
+      (nreverse tasks)))
+
   ;; ── Shared helper ────────────────────────────────────────────────────────
 
   (defun task2org--sync-files-list ()

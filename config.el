@@ -91,8 +91,8 @@
         (find-lisp-find-files "~/orgfiles/" "\.org$"))
     (setq org-capture-templates
       '(
-        ("t" "Todo" entry (file+headline "~/orgfiles/todo/captured.org" "Tasks")
- "* TODO %^{Task} :taskwarrior:\n  :PROPERTIES:\n  :Priority: B\n  :Context: \n  :END:\n  %?\n  %a")
+        ("t" "Todo" entry (file+headline "~/orgfiles/todo/captured.org" "Inbox")
+ "* TODO %^{Task} :taskwarrior:\n  :PROPERTIES:\n  :END:\n  %?\n  %a")
         ("n" "Note" entry (file+headline "~/orgfiles/notes.org" "Notes")
          "* %?\n  %i\n  %a")
         ("j" "Journal" entry (file+datetree "~/orgfiles/journal.org")
@@ -112,7 +112,24 @@
         ("deleted"   . "CANCELED")   ; must match org keyword spelling (1 L)
         ("waiting"   . "WAIT")))
 
-    )
+    (defun +org/refile-with-project-property ()
+      "Refile and set :Project: to the heading it was filed under."
+      (interactive)
+      (let ((org-after-refile-insert-hook
+             (cons (lambda ()
+                     (let ((parent (save-excursion
+                                     (when (org-up-heading-safe)
+                                       (org-get-heading t t t t)))))
+                       (if parent
+                           (org-set-property "Project" parent)
+                         (org-delete-property "Project"))))
+                   org-after-refile-insert-hook)))
+        (org-refile)))
+
+    (map! :map org-mode-map
+          :localleader
+          :desc "Refile with :Project:" "R" #'+org/refile-with-project-property))
+
 (global-set-key (kbd "C-c t i") 'task2org-sync-from-taskwarrior)
 (global-set-key (kbd "C-c t e") 'task2org-sync-to-taskwarrior)
 (global-set-key (kbd "C-c t s") 'task2org-sync-bidirectional)

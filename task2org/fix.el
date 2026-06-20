@@ -49,6 +49,50 @@
 
 (after! task2org
 
+  ;; ── Fix: task2org--create-org-entry ──────────────────────────────────────
+  ;; Stock code does (mapcar #'symbol-name tags) but TW JSON exports tags as
+  ;; strings, not symbols → wrong-type-argument: symbolp on every task with tags.
+  ;; Also: store project as :Project: property instead of a tag (consistent
+  ;; with task2org--update-org-entry below).
+
+  (defun task2org--create-org-entry (task)
+    "Create an Org entry from Taskwarrior TASK."
+    (let* ((description (task2org--task-get-property task 'description))
+           (uuid        (task2org--task-get-property task 'uuid))
+           (status      (task2org--task-get-property task 'status))
+           (priority    (task2org--task-get-property task 'priority))
+           (project     (task2org--task-get-property task 'project))
+           (tags        (task2org--task-get-property task 'tags))
+           (due         (task2org--task-get-property task 'due))
+           (todo-state  (task2org--tw-status-to-org status))
+           (org-priority (task2org--tw-priority-to-org priority)))
+
+      (task2org--find-or-create-project project)
+
+      (unless (bolp) (insert "\n"))
+      (insert (format "** %s %s\n" todo-state description))
+
+      (when org-priority
+        (forward-line -1)
+        (org-priority (string-to-char org-priority))
+        (forward-line 1))
+
+      (org-set-property "UUID" uuid)
+
+      (when due
+        (let ((deadline-str (task2org--format-timestamp due)))
+          (when deadline-str
+            (forward-line -1)
+            (org-deadline nil deadline-str)
+            (forward-line 1))))
+
+      (org-back-to-heading t)
+      (when project
+        (org-set-property "Project" project))
+      (let* ((tw-tags  (when tags (mapcar (lambda (tag) (format "%s" tag)) tags)))
+             (tag-list (delete-dups (delq nil (append tw-tags (list task2org-sync-tag))))))
+        (org-set-tags tag-list))))
+
   ;; ── Fix 5: task2org--org-timestamp-to-tw ─────────────────────────────────
 
   (defun task2org--org-timestamp-to-tw (org-timestamp)
@@ -111,9 +155,19 @@ updated in place — no project heading is created or imposed."
 
           (if (and project-changed in-captured-file)
               ;; Captured file: move the entry to the correct project heading.
+              ;; stock create-org-entry uses (symbol-name tag) which fails for
+              ;; the string tags TW JSON exports.  Fix up tags and :Project:
+              ;; property immediately after — point is at the heading because
+              ;; create-org-entry calls org-back-to-heading before returning.
               (progn
                 (org-cut-subtree)
-                (task2org--create-org-entry task))
+                (task2org--create-org-entry task)
+                (let* ((tw-tags  (when tags (mapcar (lambda (tag) (format "%s" tag)) tags)))
+                       (tag-list (delete-dups (delq nil (append tw-tags (list task2org-sync-tag))))))
+                  (org-set-tags tag-list))
+                (if new-project
+                    (org-set-property "Project" new-project)
+                  (org-delete-property "Project")))
 
             ;; All other files, or same project: update in place.
             ;; Fix 2: org-inhibit-logging suppresses the note prompt triggered
@@ -157,12 +211,20 @@ updated in place — no project heading is created or imposed."
                 (when scheduled-str
                   (org-schedule nil scheduled-str))))
 
-            (let* ((tw-tags    (when tags (mapcar #'symbol-name tags)))
-                   (proj-tag   (task2org--project-to-tag new-project))
+            ;; Project → :project: property, not a tag.
+            ;; In captured.org the project is already encoded in the parent
+            ;; heading structure; in other files a property is cleaner than
+            ;; polluting the tag list.
+            (if new-project
+                (org-set-property "Project" new-project)
+              (org-delete-property "Project"))
+
+            (let* (;; TW exports tags as a JSON array of strings; older code
+                   ;; assumed symbols.  Handle both to be safe.
+                   (tw-tags    (when tags (mapcar (lambda (tag) (format "%s" tag)) tags)))
                    (tag-list   (delete-dups
                                 (delq nil
                                       (append tw-tags
-                                              (when proj-tag (list proj-tag))
                                               (list task2org-sync-tag))))))
               (org-set-tags tag-list))))
 
