@@ -24,10 +24,9 @@
 ;;                   task2org-org-file to each file being processed so that UUID
 ;;                   writeback in fix-idempotent.el lands in the right buffer.
 ;;
-;; pullwarriorsilent.el  Starts a repeating timer that silently pulls from
-;;                   Taskwarrior every N seconds, but skips the pull when ANY
-;;                   sync file has unsaved changes to avoid clobbering in-progress
-;;                   edits.
+;; pullwarrior.el        Pulls from Taskwarrior whenever the Emacs frame
+;;                   regains focus, but skips the pull when ANY sync file has
+;;                   unsaved changes to avoid clobbering in-progress edits.
 ;;
 ;; Two-way sync overview
 ;; ──────────────────────
@@ -36,8 +35,8 @@
 ;;              All org entries tagged with task2org-sync-tag ("taskwarrior")
 ;;              in the whole tree are pushed.
 ;;
-;;   TW → Org   Background timer (default: every 10 s).  Each tick pulls
-;;              pending/waiting tasks from Taskwarrior, updating them in
+;;   TW → Org   On frame focus.  Each time the Emacs window regains focus,
+;;              pulls pending/waiting tasks from Taskwarrior, updating them in
 ;;              whichever file already owns the UUID or creating them in
 ;;              task2org-org-file for brand-new tasks.
 
@@ -80,7 +79,7 @@ pull saving modified files) do not start a recursive second sync."
 
   (add-hook 'after-save-hook #'+task2org-auto-sync-to-taskwarrior-h))
 
-(load! "pullwarriorsilent.el")
+(load! "pullwarrior.el")
 
 ;; Safety net: doom/config.el sets task2org-status-mapping with wrong spellings
 ;; ("CANCELLED", "WAITING") inside an (after! org ...) block that runs when
