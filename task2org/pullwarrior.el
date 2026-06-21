@@ -27,7 +27,7 @@ so the check covers every file in the sync tree, not just `task2org-org-file'."
     "Pull from Taskwarrior unless any sync file has unsaved changes."
     (unless (+task2org-any-sync-file-modified-p)
       (let ((+task2org-sync-in-progress t))
-        (task2org-sync-from-taskwarrior))))
+        (+task2org-silently (task2org-sync-from-taskwarrior)))))
 
   (defun +task2org-focus-pull ()
     "Pull from Taskwarrior when the Emacs frame regains focus."

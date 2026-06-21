@@ -76,7 +76,7 @@ pull saving modified files) do not start a recursive second sync."
                (string-prefix-p task2org-sync-directory
                                 (expand-file-name buffer-file-name))
                (string-suffix-p ".org" buffer-file-name))
-      (task2org-sync-to-taskwarrior)))
+      (+task2org-silently (task2org-sync-to-taskwarrior))))
 
   (add-hook 'after-save-hook #'+task2org-auto-sync-to-taskwarrior-h))
 
